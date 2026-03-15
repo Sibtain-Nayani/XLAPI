@@ -1,0 +1,27 @@
+# === XLAPI SECURITY ===
+# This MUST match your folder name in the code
+.env/
+google-credentials.json
+*.env
+
+# === .NET 10 / C# ===
+bin/
+obj/
+out/
+TestResults/
+
+# === Visual Studio ===
+.vs/
+*.user
+*.userosscache
+*.sln.docstates
+*.suo
+*.ide/
+
+# === VS Code ===
+.vscode/
+
+
+# === OS Specific ===
+.DS_Store
+Thumbs.db
