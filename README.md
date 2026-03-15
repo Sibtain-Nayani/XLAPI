@@ -2,17 +2,34 @@
 
 XLAPI acts as a secure middleware layer to extract, clean, and format data from unstructured, human-entered Google Sheets into consistent, flat JSON objects. 
 
-It features dynamic routing, automatic data cropping (ignoring empty bounding rows/columns), and intelligent duplicate header resolution.
+---
 
-## 🚀 Local Setup & Installation
+## 🌐 Live API Testing (For Supervisors)
+The API is currently hosted live on Render. You can test the endpoints directly in your browser or via Postman.
 
-If you are pulling this repository to test locally, you must configure the Google Service Account credentials:
+**Base Live URL:** `https://xlapi-tx81.onrender.com/`
 
-1. Clone the repository and open the solution in Visual Studio.
-2. At the root of the project directory, create a folder named `.env`.
-3. Place the provided Google Service Account key inside the `.env` folder and name it `google-credentials.json`.
-   *(Note: This file is ignored by Git for security purposes).*
-4. Run the project. The API will launch on your localhost (e.g., `https://localhost:7102`).
+### Quick Start Test Links:
+1. **View Spreadsheet Structure:** [GetSheetStructure](https://xlapi-tx81.onrender.com/api/Sheets/GetSheetStructure)
+   * *Use this to see all available tab names and data bounds.*
+> https://xlapi-tx81.onrender.com/api/Sheets/GetSheetStructure
+2. **View Sheet:** [GetSheetOne](https://xlapi-tx81.onrender.com/api/Sheets/GetSheetOne)  - Shows the default Sheet for the spreadsheet.
+> For Spreadsheet two or three replace 'One' in https://xlapi-tx81.onrender.com/api/Sheets/GetSheetOne  with the required number i.e https://xlapi-tx81.onrender.com/api/Sheets/GetSheetTwo
+3. **Query For indiviual Tab Data in a spreadsheet:** [March Week 1](https://xlapi-tx81.onrender.com/api/Sheets/GetSheetOne?tabName=March%20Week%201)
+
+> https://xlapi-tx81.onrender.com/api/Sheets/GetSheetOne?tabName=March%20Week%201&tableRange=A1:Z replace tabName with required tab name. 
+ **Parameters:**
+* `tabName` (Optional): The name of the tab (e.g., `MARCH WEEK 2`). Spaces must be encoded as `%20`.
+* `tableRange` (Optional for sheets 2 & 3): Specific A1 notation if auto-cropping needs to be overridden.
+### **Note:** As this is hosted on a free tier, the server may "sleep" after inactivity. If the link takes ~30 seconds to load initially, please wait for it to wake up.
+
+---
+
+## ✨ Intelligent Processing Features
+Unlike standard sheet parsers, XLAPI is designed for "dirty" human-entered data:
+* **Auto-Cropping:** Automatically detects where the table actually starts, ignoring empty rows and columns on the left/top.
+* **Duplicate Header Resolution:** If a sheet has multiple columns named "WORK TRACKER" (common in weekly logs), XLAPI automatically appends indices (e.g., `WORK TRACKER_1`, `WORK TRACKER_2`) to prevent data overwriting.
+* **Dynamic Routing:** Requests are handled via URL parameters, allowing for tab switching without code changes.
 
 ---
 
@@ -20,70 +37,31 @@ If you are pulling this repository to test locally, you must configure the Googl
 
 ### 1. Discovery Endpoint
 #### `GET /api/Sheets/GetSheetStructure`
-Retrieves the metadata and structural layout of the main spreadsheet. Use this to discover available tab names and their data bounds before making queries.
-
-**Example Response:**
-```json
-{
-  "spreadsheet": "Work Tracker 2026",
-  "tabs": [
-    {
-      "tabName": "Emkay",
-      "totalRows": 1000,
-      "totalCols": 26
-    },
-    {
-      "tabName": "MARCH WEEK 1",
-      "totalRows": 1000,
-      "totalCols": 26
-    }
-  ]
-}
-```
+Retrieves a map of the spreadsheet including tab names, row counts, and column counts.
 
 ### 2. Data Endpoints
-Extracts structured JSON data from specific spreadsheets.
-
-#### `GET /api/Sheets/GetSheetOne` (Main Tracker)
-#### `GET /api/Sheets/GetSheetTwo` (Secondary Tracker)
-#### `GET /api/Sheets/GetSheetThree` (Tertiary Tracker)
+#### `GET /api/Sheets/GetSheetOne` (SPREADSHEET 1)
+#### `GET /api/Sheets/GetSheetTwo` (SPREADSHEET 2)
+#### `GET /api/Sheets/GetSheetThree` (SPREADSHEET 3)
 
 **Parameters:**
-* `tabName` (Optional): The exact name of the tab to pull data from (e.g., `MARCH WEEK 1`). **Must be URL encoded** (spaces become `%20`). If left blank, the API dynamically defaults to the first available tab.
-* `tableRange` (Optional for endpoints 2 & 3): The A1 notation range to scan.
+* `tabName` (Optional): The name of the tab (e.g., `MARCH WEEK 2`). Spaces must be encoded as `%20`.
+* `tableRange` (Optional for sheets 2 & 3): Specific A1 notation if auto-cropping needs to be overridden.
 
-**Intelligent Processing Features:**
-* **Auto-Cropping:** XLAPI automatically detects and removes empty boundary columns and rows before parsing.
-* **Duplicate Handling:** Time-series sheets often repeat headers (e.g., `WORK TRACKER`, `WORK TRACKER`). The API automatically appends a numeric index to duplicates (e.g., `WORK TRACKER_1`) to preserve flat JSON integrity.
+---
 
-**Example Request:**
-`GET /api/Sheets/GetSheetOne?tabName=MARCH%20WEEK%201`
+## 🚀 Local Setup & Installation (For Developers)
 
-**Example Response:**
-```json
-{
-  "statusMessage": "Success",
-  "tab": "MARCH WEEK 1",
-  "totalRows": 25,
-  "data": [
-    {
-      "Name": "Arvind",
-      "3-Mar-25": "Nuvama VAPT points",
-      "WORK TRACKER": "Check Trainees task...",
-      "STATUS": "DONE",
-      "4-Mar-25": "Nuvama VAPT Client UAT",
-      "WORK TRACKER_1": "Client call...",
-      "STATUS_1": "PENDING"
-    }
-  ]
-}
-```
+If you wish to run the solution locally in Visual Studio:
+
+1. Clone the repository.
+2. In the `XLAPI/XLAPI/` project directory, create a folder named `.env`.
+3. Place the `google-credentials.json` file inside the `.env` folder.
+4. Open `XLAPI.sln` and run the project.
 
 ---
 
 ## ⚠️ Error Handling
-The API utilizes standard HTTP status codes:
-
-* `200 OK`: Data successfully retrieved and formatted.
-* `404 Not Found`: The requested tab does not exist, or the sheet is completely devoid of data.
-* `500 Internal Server Error`: Application-level exceptions or Google API authentication failures.
+* `200 OK`: Data successfully formatted.
+* `404 Not Found`: Tab name is incorrect or the range is empty.
+* `500 Internal Error`: Authentication failure or Google API connection issues.
