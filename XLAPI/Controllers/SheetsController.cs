@@ -1,4 +1,4 @@
-﻿using Google.Apis.Auth.OAuth2;
+using Google.Apis.Auth.OAuth2;
 using Google.Apis.Services;
 using Google.Apis.Sheets.v4;
 using Google.Apis.Sheets.v4.Data;
@@ -26,7 +26,7 @@ namespace XLAPI.Controllers
 
             if (!string.IsNullOrWhiteSpace(cloudCreds))
             {
-                // We are in Azure! Read the raw JSON string from memory.
+                // We are in Azure/Render! Read the raw JSON string from memory.
                 credential = GoogleCredential.FromJson(cloudCreds).CreateScoped(Scopes);
             }
             else
@@ -62,7 +62,11 @@ namespace XLAPI.Controllers
                                    ? GetFirstTabName(service, spreadsheetId)
                                    : tabName;
 
-                string exactRange = $"'{activeTab}'!{tableRange}";
+                // --- THE FIX: Dynamically build the range without a trailing exclamation mark ---
+                string exactRange = string.IsNullOrWhiteSpace(tableRange) 
+                                    ? $"'{activeTab}'" 
+                                    : $"'{activeTab}'!{tableRange}";
+
                 var request = service.Spreadsheets.Values.Get(spreadsheetId, exactRange);
                 var response = request.Execute();
                 var values = response.Values;
@@ -193,13 +197,13 @@ namespace XLAPI.Controllers
         }
 
         [HttpGet("GetSheetTwo")]
-        public IActionResult GetSheetTwo([FromQuery] string? tabName = null, [FromQuery] string tableRange = "A1:Z")
+        public IActionResult GetSheetTwo([FromQuery] string? tabName = null, [FromQuery] string tableRange = null)
         {
             return ProcessSheet("15fhm0ZfD8JdThkI9qa2aIHheVVrYG70YM7RSt22xnN0", tabName, tableRange);
         }
 
         [HttpGet("GetSheetThree")]
-        public IActionResult GetSheetThree([FromQuery] string? tabName = null, [FromQuery] string tableRange = "A1:Z")
+        public IActionResult GetSheetThree([FromQuery] string tabName = null, [FromQuery] string tableRange = null)
         {
             return ProcessSheet("1zL7hSA2PsGCF_DYSVu8vVgoFKA8PCxM0Xvtemu3FWEs", tabName, tableRange);
         }
