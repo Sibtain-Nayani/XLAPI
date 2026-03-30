@@ -21,17 +21,14 @@ namespace XLAPI.Controllers
         {
             GoogleCredential credential;
 
-            // 1. Try to read from Cloud Environment Variables first
             string cloudCreds = Environment.GetEnvironmentVariable("GOOGLE_CREDENTIALS");
 
             if (!string.IsNullOrWhiteSpace(cloudCreds))
             {
-                // We are in Azure/Render! Read the raw JSON string from memory.
                 credential = GoogleCredential.FromJson(cloudCreds).CreateScoped(Scopes);
             }
             else
             {
-                // 2. Fallback for Local Development
                 string credentialsPath = Path.Combine(Directory.GetCurrentDirectory(), ".env", "google-credentials.json");
                 using (var stream = new FileStream(credentialsPath, FileMode.Open, FileAccess.Read))
                 {
@@ -62,7 +59,6 @@ namespace XLAPI.Controllers
                                    ? GetFirstTabName(service, spreadsheetId)
                                    : tabName;
 
-                // --- THE FIX: Dynamically build the range without a trailing exclamation mark ---
                 string exactRange = string.IsNullOrWhiteSpace(tableRange) 
                                     ? $"'{activeTab}'" 
                                     : $"'{activeTab}'!{tableRange}";
@@ -74,7 +70,6 @@ namespace XLAPI.Controllers
                 if (values == null || values.Count == 0)
                     return NotFound(new { ErrorMessage = $"No data found in {activeTab} at range {tableRange}." });
 
-                // --- 1. Find the first row with actual data (skip blank top rows) ---
                 int startRow = 0;
                 while (startRow < values.Count && values[startRow].All(c => string.IsNullOrWhiteSpace(c?.ToString())))
                 {
@@ -84,9 +79,9 @@ namespace XLAPI.Controllers
                 if (startRow >= values.Count)
                     return NotFound(new { ErrorMessage = "The sheet is completely blank." });
 
-                // --- 2. Find the first column with actual data (skip blank left columns) ---
                 int startCol = int.MaxValue;
-                for (int i = startRow; i < values.Count; i++)
+                int rowsToScan = Math.Min(5, values.Count - startRow);
+                for (int i = startRow; i < startRow + rowsToScan; i++)
                 {
                     for (int j = 0; j < values[i].Count; j++)
                     {
@@ -99,7 +94,6 @@ namespace XLAPI.Controllers
                 }
                 if (startCol == int.MaxValue) startCol = 0;
 
-                // --- 3. Extract and sanitize headers based on crop coordinates ---
                 var rawHeaders = values[startRow].Skip(startCol).Select(h => h?.ToString() ?? "").ToList();
                 var headers = new List<string>();
                 var headerCounts = new Dictionary<string, int>();
@@ -122,15 +116,23 @@ namespace XLAPI.Controllers
                     }
                 }
 
-                // --- 4. Map the data based on crop coordinates ---
                 var formattedData = new List<Dictionary<string, string>>();
 
                 for (int i = startRow + 1; i < values.Count; i++)
                 {
                     var row = values[i];
 
-                    // Skip if row doesn't reach the start column or the primary cell is empty
-                    if (row.Count <= startCol || string.IsNullOrWhiteSpace(row[startCol]?.ToString())) continue;
+                    bool hasData = false;
+                    for (int j = startCol; j < row.Count; j++)
+                    {
+                        if (!string.IsNullOrWhiteSpace(row[j]?.ToString()))
+                        {
+                            hasData = true;
+                            break;
+                        }
+                    }
+
+                    if (!hasData) continue;
 
                     var rowData = new Dictionary<string, string>();
                     for (int j = 0; j < headers.Count; j++)
