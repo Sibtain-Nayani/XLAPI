@@ -1,4 +1,3 @@
-using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -7,10 +6,7 @@ builder.Services.AddControllers();
 
 // Add Swagger Services
 builder.Services.AddEndpointsApiExplorer();
-builder.Services.AddSwaggerGen(c =>
-{
-    c.SwaggerDoc("v1", new OpenApiInfo { Title = "XLAPI", Version = "v1" });
-});
+builder.Services.AddSwaggerGen();
 
 var app = builder.Build(); // Fixed line
 
