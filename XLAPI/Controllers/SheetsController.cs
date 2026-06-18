@@ -1,12 +1,11 @@
-using Google.Apis.Auth.OAuth2;
-using Google.Apis.Services;
-using Google.Apis.Sheets.v4;
-using Google.Apis.Sheets.v4.Data;
+using Azure.Identity;
+using Microsoft.Graph;
 using Microsoft.AspNetCore.Mvc;
 using System.Collections.Generic;
 using System.Linq;
 using System;
-using System.IO;
+using System.Text.Json;
+using System.Threading.Tasks;
 
 namespace XLAPI.Controllers
 {
@@ -14,64 +13,55 @@ namespace XLAPI.Controllers
     [ApiController]
     public class SheetsController : ControllerBase
     {
-        static readonly string[] Scopes = { SheetsService.Scope.SpreadsheetsReadonly };
-        static readonly string ApplicationName = "SheetsMidMan";
-
-        private SheetsService GetSheetsService()
+        private GraphServiceClient GetGraphClient()
         {
-            GoogleCredential credential;
+            string tenantId = Environment.GetEnvironmentVariable("MS_TENANT_ID");
+            string clientId = Environment.GetEnvironmentVariable("MS_CLIENT_ID");
+            string clientSecret = Environment.GetEnvironmentVariable("MS_CLIENT_SECRET");
 
-            string cloudCreds = Environment.GetEnvironmentVariable("GOOGLE_CREDENTIALS");
-
-            if (!string.IsNullOrWhiteSpace(cloudCreds))
-            {
-                credential = GoogleCredential.FromJson(cloudCreds).CreateScoped(Scopes);
-            }
-            else
-            {
-                string credentialsPath = Path.Combine(Directory.GetCurrentDirectory(), ".env", "google-credentials.json");
-                using (var stream = new FileStream(credentialsPath, FileMode.Open, FileAccess.Read))
-                {
-                    credential = GoogleCredential.FromStream(stream).CreateScoped(Scopes);
-                }
-            }
-
-            return new SheetsService(new BaseClientService.Initializer()
-            {
-                HttpClientInitializer = credential,
-                ApplicationName = ApplicationName,
-            });
+            var credential = new ClientSecretCredential(tenantId, clientId, clientSecret);
+            return new GraphServiceClient(credential);
         }
 
-        private string GetFirstTabName(SheetsService service, string spreadsheetId)
+        private async Task<string> GetFirstTabName(GraphServiceClient client, string driveId, string itemId)
         {
-            var spreadsheet = service.Spreadsheets.Get(spreadsheetId).Execute();
-            return spreadsheet.Sheets[0].Properties.Title;
+            var worksheets = await client.Drives[driveId].Items[itemId].Workbook.Worksheets.GetAsync();
+            return worksheets.Value.First().Name;
         }
 
-        private IActionResult ProcessSheet(string spreadsheetId, string? tabName, string tableRange)
+        private async Task<IActionResult> ProcessSheet(string driveId, string itemId, string? tabName, string tableRange)
         {
             try
             {
-                var service = GetSheetsService();
+                var client = GetGraphClient();
 
                 string activeTab = string.IsNullOrWhiteSpace(tabName)
-                                   ? GetFirstTabName(service, spreadsheetId)
+                                   ? await GetFirstTabName(client, driveId, itemId)
                                    : tabName;
 
-                string exactRange = string.IsNullOrWhiteSpace(tableRange) 
-                                    ? $"'{activeTab}'" 
-                                    : $"'{activeTab}'!{tableRange}";
+                Microsoft.Graph.Models.WorkbookRange rangeResult;
 
-                var request = service.Spreadsheets.Values.Get(spreadsheetId, exactRange);
-                var response = request.Execute();
-                var values = response.Values;
+                if (string.IsNullOrWhiteSpace(tableRange))
+                {
+                    rangeResult = await client.Drives[driveId].Items[itemId].Workbook.Worksheets[activeTab]
+                                        .UsedRange()
+                                        .GetAsync();
+                }
+                else
+                {
+                    rangeResult = await client.Drives[driveId].Items[itemId].Workbook.Worksheets[activeTab]
+                                        .RangeWithAddress(tableRange)
+                                        .GetAsync();
+                }
+
+                var jsonString = JsonSerializer.Serialize(rangeResult.Text);
+                var values = JsonSerializer.Deserialize<List<List<string>>>(jsonString);
 
                 if (values == null || values.Count == 0)
-                    return NotFound(new { ErrorMessage = $"No data found in {activeTab} at range {tableRange}." });
+                    return NotFound(new { ErrorMessage = $"No data found in {activeTab}." });
 
                 int startRow = 0;
-                while (startRow < values.Count && values[startRow].All(c => string.IsNullOrWhiteSpace(c?.ToString())))
+                while (startRow < values.Count && values[startRow].All(c => string.IsNullOrWhiteSpace(c)))
                 {
                     startRow++;
                 }
@@ -85,7 +75,7 @@ namespace XLAPI.Controllers
                 {
                     for (int j = 0; j < values[i].Count; j++)
                     {
-                        if (!string.IsNullOrWhiteSpace(values[i][j]?.ToString()))
+                        if (!string.IsNullOrWhiteSpace(values[i][j]))
                         {
                             if (j < startCol) startCol = j;
                             break;
@@ -94,7 +84,7 @@ namespace XLAPI.Controllers
                 }
                 if (startCol == int.MaxValue) startCol = 0;
 
-                var rawHeaders = values[startRow].Skip(startCol).Select(h => h?.ToString() ?? "").ToList();
+                var rawHeaders = values[startRow].Skip(startCol).ToList();
                 var headers = new List<string>();
                 var headerCounts = new Dictionary<string, int>();
 
@@ -125,7 +115,7 @@ namespace XLAPI.Controllers
                     bool hasData = false;
                     for (int j = startCol; j < row.Count; j++)
                     {
-                        if (!string.IsNullOrWhiteSpace(row[j]?.ToString()))
+                        if (!string.IsNullOrWhiteSpace(row[j]))
                         {
                             hasData = true;
                             break;
@@ -139,7 +129,7 @@ namespace XLAPI.Controllers
                     {
                         int actualColIndex = startCol + j;
                         string key = headers[j];
-                        string value = actualColIndex < row.Count ? row[actualColIndex]?.ToString() ?? "" : "";
+                        string value = actualColIndex < row.Count ? row[actualColIndex] ?? "" : "";
                         rowData[key] = value;
                     }
                     formattedData.Add(rowData);
@@ -154,20 +144,19 @@ namespace XLAPI.Controllers
         }
 
         [HttpGet("GetSheetStructure")]
-        public IActionResult GetSheetStructure([FromQuery] string spreadsheetId = "13sSGeWdW0SN7mLkYHZQqJ1QyQ4Y8Teu0_AbC9ob9MLE")
+        public async Task<IActionResult> GetSheetStructure([FromQuery] string driveId = "YOUR_DRIVE_ID", [FromQuery] string itemId = "YOUR_ITEM_ID")
         {
             try
             {
-                var service = GetSheetsService();
-                var spreadsheet = service.Spreadsheets.Get(spreadsheetId).Execute();
+                var client = GetGraphClient();
+                var worksheets = await client.Drives[driveId].Items[itemId].Workbook.Worksheets.GetAsync();
 
-                var structure = spreadsheet.Sheets.Select(s => new {
-                    TabName = s.Properties.Title,
-                    TotalRows = s.Properties.GridProperties?.RowCount ?? 0,
-                    TotalCols = s.Properties.GridProperties?.ColumnCount ?? 0
+                var structure = worksheets.Value.Select(s => new {
+                    TabName = s.Name,
+                    Visibility = s.Visibility
                 });
 
-                return Ok(new { Spreadsheet = spreadsheet.Properties.Title, Tabs = structure });
+                return Ok(new { Tabs = structure });
             }
             catch (Exception ex)
             {
@@ -176,11 +165,10 @@ namespace XLAPI.Controllers
         }
 
         [HttpGet("GetSheetOne")]
-        public IActionResult GetSheetOne([FromQuery] string? tabName = null)
+        public async Task<IActionResult> GetSheetOne([FromQuery] string? tabName = null)
         {
-            //string spreadsheetId = "13sSGeWdW0SN7mLkYHZQqJ1QyQ4Y8Teu0_AbC9ob9MLE";
-            string spreadsheetId = "1KcxfZc0dD89i4TCa5ImWl1bi_SJuMCTwd4-UWJXQP-8";
-            // string spreadsheetId = "1MuaOFBpWfNWdeKTZpknAIuPqaAYfAL0h";  Won't Work on this one 
+            string driveId = "YOUR_DRIVE_ID";
+            string itemId = "YOUR_ITEM_ID_1";
 
             string activeTab = string.IsNullOrWhiteSpace(tabName) ? "Emkay" : tabName;
 
@@ -195,21 +183,21 @@ namespace XLAPI.Controllers
 
             string exactRange = tabCheatSheet.ContainsKey(activeTab)
                                 ? tabCheatSheet[activeTab]
-                                : "A1:Z";
+                                : "";
 
-            return ProcessSheet(spreadsheetId, activeTab, exactRange);
+            return await ProcessSheet(driveId, itemId, activeTab, exactRange);
         }
 
         [HttpGet("GetSheetTwo")]
-        public IActionResult GetSheetTwo([FromQuery] string? tabName = null, [FromQuery] string tableRange = null)
+        public async Task<IActionResult> GetSheetTwo([FromQuery] string? tabName = null, [FromQuery] string tableRange = null)
         {
-            return ProcessSheet("15fhm0ZfD8JdThkI9qa2aIHheVVrYG70YM7RSt22xnN0", tabName, tableRange);
+            return await ProcessSheet("YOUR_DRIVE_ID", "YOUR_ITEM_ID_2", tabName, tableRange);
         }
 
         [HttpGet("GetSheetThree")]
-        public IActionResult GetSheetThree([FromQuery] string tabName = null, [FromQuery] string tableRange = null)
+        public async Task<IActionResult> GetSheetThree([FromQuery] string tabName = null, [FromQuery] string tableRange = null)
         {
-            return ProcessSheet("1zL7hSA2PsGCF_DYSVu8vVgoFKA8PCxM0Xvtemu3FWEs", tabName, tableRange);
+            return await ProcessSheet("YOUR_DRIVE_ID", "YOUR_ITEM_ID_3", tabName, tableRange);
         }
     }
 }
